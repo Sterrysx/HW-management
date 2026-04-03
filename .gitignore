@@ -1,0 +1,13 @@
+# Python caching
+__pycache__/
+*.py[cod]
+*.class
+
+# HWM specific files
+logs/raw/**/*.jsonl
+logs/processed/**/*.json
+logs/processed/*.json
+.hwm.lock
+
+# OS generated files
+.DS_Store
