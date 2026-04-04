@@ -33,6 +33,8 @@ THRESHOLDS = {
     "inode_used_warn_pct": 85,
     "inode_used_crit_pct": 95,
     "thread_count": 24,
+    "oom_kill_warn_count": 1,
+    "disk_error_crit_count": 1,
 }
 
 GPU_BURN = {
@@ -42,6 +44,28 @@ GPU_BURN = {
     "workdir": Path.home() / "gpu-burn",
     "binary_name": "gpu_burn",
 }
+
+CPU_STRESS = {
+    "enabled": True,
+    "duration_s": 300,
+    "timeout_buffer_s": 60,
+}
+
+RAM_STRESS = {
+    "enabled": True,
+    "duration_s": 300,
+    "vm_workers": 2,
+    "vm_bytes": "75%",
+    "timeout_buffer_s": 60,
+}
+
+QUICK_SANITY = {
+    "enabled": True,
+    "duration_s": 20,
+    "timeout_buffer_s": 30,
+}
+
+STRESS_COOLDOWN_S = 60
 
 JOURNAL_NOISE_RE = re.compile(
     "|".join(
@@ -58,9 +82,26 @@ JOURNAL_NOISE_RE = re.compile(
     re.IGNORECASE,
 )
 
+JOURNAL_OOM_RE = re.compile(
+    r"Out of memory.*[Kk]ill|oom[_-]kill|memory cgroup out of memory",
+    re.IGNORECASE,
+)
+
+JOURNAL_DISK_ERROR_RE = re.compile(
+    r"blk_update_request|Buffer I/O error on dev|I/O error, dev|EXT4-fs error|nvme.*I/O error",
+    re.IGNORECASE,
+)
+
+JOURNAL_THERMAL_RE = re.compile(
+    r"thermal_shutdown|cpu clock throttled|critical temperature|ACPI.*[Tt]hermal.*[Cc]ritical",
+    re.IGNORECASE,
+)
+
 RETENTION_DAYS = {"daily": 30, "weekly": 90, "monthly": 365}
 
 CRITICAL_XID_CODES = {79, 48, 63, 94, 95}
+
+HARMFUL_THROTTLE_REASONS = {"hw_slowdown", "hw_thermal_slowdown", "hw_power_brake_slowdown"}
 
 BASELINES = {
     "gpu0_idle_temp_c": 48.0,

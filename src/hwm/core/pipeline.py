@@ -64,20 +64,37 @@ def _period_key(check_type, ts):
         return f"{iso.year}-W{iso.week:02d}"
     return dt.strftime("%Y")
 
-def _write_single_row(base_dir, check_type, data):
+def _write_annual_row(base_dir, check_type, data):
     ts = normalize_timestamp(data.get("timestamp")) or utcnow_iso()
     data = dict(data)
     data["timestamp"] = ts
-    key = _period_key(check_type, ts)
+    period = _period_key(check_type, ts)
+    year = (parse_timestamp(ts) or datetime.now(timezone.utc)).strftime("%Y")
     type_dir = base_dir / check_type
     type_dir.mkdir(parents=True, exist_ok=True)
-    file_path = type_dir / f"{key}.jsonl"
+    file_path = type_dir / f"{year}.jsonl"
+
+    entries = []
+    if file_path.exists():
+        for line in file_path.read_text(encoding="utf-8").strip().splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+                if _period_key(check_type, entry.get("timestamp", "")) != period:
+                    entries.append(entry)
+            except json.JSONDecodeError:
+                continue
+
+    entries.append(data)
     with open(file_path, "w", encoding="utf-8") as f:
-        f.write(json.dumps(data, ensure_ascii=False) + "\n")
+        for entry in entries:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     return file_path
 
 def save_raw(check_type, data):
-    return _write_single_row(RAW_DIR, check_type, data)
+    return _write_annual_row(RAW_DIR, check_type, data)
 
 def load_all_entries(check_type, since_days=None):
     type_dir = RAW_DIR / check_type
@@ -112,7 +129,7 @@ def load_previous(check_type):
     return max(entries, key=lambda e: timestamp_sort_key(e.get("timestamp")))
 
 def prune_old_logs():
-    """Delete raw log files older than their retention period."""
+    """Delete annual log files where the entire year falls outside the retention window."""
     now = datetime.now(timezone.utc)
     deleted = 0
     for ct, max_days in RETENTION_DAYS.items():
@@ -121,17 +138,12 @@ def prune_old_logs():
             continue
         cutoff = now - timedelta(days=max_days)
         for f in sorted(type_dir.glob("*.jsonl")):
-            stem = f.stem
             try:
-                if ct == "daily":
-                    file_dt = datetime.strptime(stem, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-                elif ct == "weekly":
-                    file_dt = datetime.strptime(stem + "-1", "%G-W%V-%u").replace(tzinfo=timezone.utc)
-                else:
-                    file_dt = datetime.strptime(stem, "%Y").replace(tzinfo=timezone.utc)
+                year = int(f.stem)
+                year_end = datetime(year, 12, 31, tzinfo=timezone.utc)
+                if year_end < cutoff:
+                    f.unlink()
+                    deleted += 1
             except ValueError:
                 continue
-            if file_dt < cutoff:
-                f.unlink()
-                deleted += 1
     return deleted

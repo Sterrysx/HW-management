@@ -21,11 +21,11 @@ def check_alerts(current_data: dict, prev_data: dict, config) -> list[dict]:
             msg = err.get("message", "Collection failed")
             alerts.append(_alert("CRITICAL", comp, "status", "error", "ok", note=msg))
 
-    # 2. GPU Asymmetry
+    # 2. GPU Asymmetry + Throttle Reasons
     for gpu in current_data.get("gpu", []):
         idx = gpu.get("index", 0)
         temp = gpu.get("temp_c")
-        
+
         if gpu.get("display_attached"):
             warn_t = t.get("gpu0_temp_warn_c")
             crit_t = t.get("gpu0_temp_crit_c")
@@ -38,10 +38,14 @@ def check_alerts(current_data: dict, prev_data: dict, config) -> list[dict]:
                 alerts.append(_alert("CRITICAL", f"GPU{idx}", "temperature_c", temp, crit_t))
             elif temp >= warn_t:
                 alerts.append(_alert("WARN", f"GPU{idx}", "temperature_c", temp, warn_t))
-                
+
         fan = gpu.get("fan_pct")
         if fan is not None and fan >= t["gpu_fan_warn_pct"]:
             alerts.append(_alert("WARN", f"GPU{idx}", "fan_pct", fan, t["gpu_fan_warn_pct"]))
+
+        active = [r for r in gpu.get("throttle_reasons", []) if r in config.HARMFUL_THROTTLE_REASONS]
+        if active:
+            alerts.append(_alert("WARN", f"GPU{idx}", "throttle_reasons", active, []))
 
     # 3. CPU & RAM
     cpu = current_data.get("cpu", {})
@@ -118,11 +122,24 @@ def check_alerts(current_data: dict, prev_data: dict, config) -> list[dict]:
         gpu_count = sys_data.get("gpu_count", t["gpu_count_expected"])
         if gpu_count < t["gpu_count_expected"]:
             alerts.append(_alert("CRITICAL", "SYSTEM", "gpu_count", gpu_count, t["gpu_count_expected"]))
-            
+
         xids = sys_data.get("xid_errors", [])
         crit_xids = [x for x in xids if x in config.CRITICAL_XID_CODES]
         if crit_xids:
             alerts.append(_alert("CRITICAL", "SYSTEM", "xid_errors", crit_xids, sorted(config.CRITICAL_XID_CODES)))
+
+        oom_kills = sys_data.get("oom_kills", [])
+        if len(oom_kills) >= t.get("oom_kill_warn_count", 1):
+            note = oom_kills[0][:100] if oom_kills else ""
+            alerts.append(_alert("WARN", "SYSTEM", "oom_kill_count", len(oom_kills), t.get("oom_kill_warn_count", 1), note=note))
+
+        disk_errors = sys_data.get("disk_errors", [])
+        if len(disk_errors) >= t.get("disk_error_crit_count", 1):
+            alerts.append(_alert("CRITICAL", "SYSTEM", "disk_error_count", len(disk_errors), t.get("disk_error_crit_count", 1)))
+
+        thermal_events = sys_data.get("thermal_events", [])
+        if thermal_events:
+            alerts.append(_alert("WARN", "SYSTEM", "thermal_event_count", len(thermal_events), 0))
 
     # Monthly Trends validation against previous data (optional)
     if prev_data and "ssd" in current_data:

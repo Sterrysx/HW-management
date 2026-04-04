@@ -4,6 +4,7 @@ import argparse
 import sys
 import os
 import subprocess
+import time
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -46,6 +47,48 @@ def _run_gpu_burn():
         return {"status": "timeout"}
     except Exception as e:
         return {"status": "error", "message": str(e)}
+
+def _run_stressng(cfg_dict: dict, cmd: list) -> dict:
+    if not cfg_dict.get("enabled", True):
+        return {"status": "skipped"}
+    timeout = int(cfg_dict.get("duration_s", 0)) + int(cfg_dict.get("timeout_buffer_s", 60))
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        if r.returncode != 0:
+            return {"status": "failed", "stdout": r.stdout[-500:], "stderr": r.stderr[-500:]}
+        return {"status": "passed"}
+    except subprocess.TimeoutExpired:
+        return {"status": "timeout"}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+def _run_cpu_stress():
+    nproc = os.cpu_count() or 1
+    duration = int(config.CPU_STRESS.get("duration_s", 300))
+    cmd = ["stress-ng", "--cpu", str(nproc), "--verify",
+           "--timeout", f"{duration}s", "--metrics-brief"]
+    return _run_stressng(config.CPU_STRESS, cmd)
+
+
+def _run_ram_stress():
+    duration = int(config.RAM_STRESS.get("duration_s", 300))
+    workers = str(config.RAM_STRESS.get("vm_workers", 2))
+    vm_bytes = config.RAM_STRESS.get("vm_bytes", "75%")
+    cmd = ["stress-ng", "--vm", workers, "--vm-bytes", vm_bytes,
+           "--verify", "--timeout", f"{duration}s"]
+    return _run_stressng(config.RAM_STRESS, cmd)
+
+
+def _run_quick_sanity():
+    nproc = os.cpu_count() or 1
+    duration = int(config.QUICK_SANITY.get("duration_s", 20))
+    cmd = ["stress-ng",
+           "--cpu", str(nproc), "--verify",
+           "--vm", "1", "--vm-bytes", "50%", "--verify",
+           "--timeout", f"{duration}s"]
+    return _run_stressng(config.QUICK_SANITY, cmd)
+
 
 def _compute_trends(current, previous):
     if not previous:
@@ -123,24 +166,57 @@ def check_runner(check_type):
     try:
         fd = acquire_lock(non_blocking=True)
         prev = load_previous(check_type)
-        
+
+        quick_sanity_res = None
         gpu_burn_res = None
-        if check_type == "monthly":
+        cpu_stress_res = None
+        ram_stress_res = None
+
+        if check_type == "weekly":
+            print("Running quick sanity check (CPU + RAM verify)...")
+            quick_sanity_res = _run_quick_sanity()
+
+        elif check_type == "monthly":
             print("Running gpu_burn duration stress test...")
             gpu_burn_res = _run_gpu_burn()
-            
+            cooldown = config.STRESS_COOLDOWN_S
+            print(f"Cooling down {cooldown}s before CPU stress...")
+            time.sleep(cooldown)
+            print("Running CPU stress test...")
+            cpu_stress_res = _run_cpu_stress()
+            print(f"Cooling down {cooldown}s before RAM stress...")
+            time.sleep(cooldown)
+            print("Running RAM stress test...")
+            ram_stress_res = _run_ram_stress()
+
         data = collect_all(check_type)
-        if gpu_burn_res:
+
+        if quick_sanity_res is not None:
+            data["quick_sanity"] = quick_sanity_res
+        if gpu_burn_res is not None:
             data["gpu_burn"] = gpu_burn_res
-            
+        if cpu_stress_res is not None:
+            data["cpu_stress"] = cpu_stress_res
+        if ram_stress_res is not None:
+            data["ram_stress"] = ram_stress_res
+
         if check_type == "monthly":
             data["baseline"] = True
             data["trends"] = _compute_trends(data, prev)
-            
+
         alerts = check_alerts(data, prev, config)
-        if gpu_burn_res and gpu_burn_res.get("status") in ("failed", "timeout", "error"):
-             alerts.append({"level": "CRITICAL", "component": "GPU_BURN", "metric": "status", "value": gpu_burn_res.get("status"), "threshold": "passed", "note": ""})
-             
+
+        for key, label in [
+            ("quick_sanity", "QUICK_SANITY"),
+            ("gpu_burn", "GPU_BURN"),
+            ("cpu_stress", "CPU_STRESS"),
+            ("ram_stress", "RAM_STRESS"),
+        ]:
+            res = data.get(key, {})
+            if res and res.get("status") in ("failed", "timeout", "error"):
+                alerts.append({"level": "CRITICAL", "component": label, "metric": "status",
+                                "value": res.get("status"), "threshold": "passed", "note": ""})
+
         data["alerts"] = alerts
         
         path = save_raw(check_type, data)

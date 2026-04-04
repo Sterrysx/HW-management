@@ -2,7 +2,7 @@
 
 from hwm.collectors.nvidia import collect_nvidia_data
 from hwm.collectors.storage import collect_ssd_data, collect_storage_data
-from hwm.collectors.system import collect_cpu_data, collect_ram_data, collect_journal_data, collect_total_boots
+from hwm.collectors.system import collect_cpu_data, collect_ram_data, collect_journal_data, collect_total_boots, collect_system_info
 from hwm.core.pipeline import utcnow_iso
 import socket
 
@@ -33,6 +33,7 @@ def collect_all(check_type: str) -> dict:
 
     # System
     system_data = {"gpu_count": gpu_count}
+    system_data.update(collect_system_info())
     
     if check_type in ("weekly", "monthly"):
         # Storage
@@ -48,7 +49,8 @@ def collect_all(check_type: str) -> dict:
             errors.append(ssd_res)
 
         # Journal
-        journal_res = collect_journal_data()
+        since = "7 days ago" if check_type == "weekly" else "30 days ago"
+        journal_res = collect_journal_data(since)
         if journal_res["status"] == "ok":
             system_data.update(journal_res["data"])
         else:

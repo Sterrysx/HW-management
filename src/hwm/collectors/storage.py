@@ -49,7 +49,9 @@ def parse_smartctl(raw_text: str) -> dict:
                 "critical_warning": "0x{:02x}".format(crit_warn) if crit_warn is not None else None,
                 "unsafe_shutdowns": nvme.get("unsafe_shutdowns"),
                 "media_errors": nvme.get("media_errors"),
-                "tbw_tb": round(tbw, 3) if tbw is not None else None
+                "tbw_tb": round(tbw, 3) if tbw is not None else None,
+                "power_on_hours": nvme.get("power_on_hours"),
+                "power_cycles": nvme.get("power_cycles"),
             }
         }
     except Exception as e:

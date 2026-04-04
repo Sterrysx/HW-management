@@ -6,10 +6,9 @@ from pathlib import Path
 
 from hwm.config import PROCESSED_DIR, CHECK_TYPES
 from hwm.core.pipeline import (
-    load_previous, 
-    _write_single_row, 
-    load_all_entries, 
-    timestamp_sort_key, 
+    load_previous,
+    load_all_entries,
+    timestamp_sort_key,
     utcnow_iso,
     normalize_timestamp,
     _period_key
